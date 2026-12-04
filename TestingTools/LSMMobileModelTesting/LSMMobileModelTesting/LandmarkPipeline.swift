@@ -600,8 +600,10 @@ class LandmarkPipeline: ObservableObject {
         loadTask = Task { @MainActor in
             let outcome = await fetchModelState(descriptor: descriptor) { [weak self] progress in
                 Task { @MainActor in
-                    guard let self, !Task.isCancelled else { return }
-                    self.modelLoadPhase = .loading(modelName: descriptor.name, progress: progress)
+                    guard let self, // Si ya no existe el pipeline, salimos
+                          case .loading(let name, _) = self.modelLoadPhase, // Solo si seguimos cargando
+                          name == descriptor.name else { return } // Y si es el mismo modelo
+                    self.modelLoadPhase = .loading(modelName: descriptor.name, progress: progress) // Actualizamos el avance de la barra
                 }
             }
 
