@@ -21,6 +21,8 @@ class CameraManager: NSObject, ObservableObject {
     @Published var isFrontCamera = true
     /// Bumps after each session configuration so the preview can reapply mirroring.
     @Published private(set) var configurationToken = 0
+    /// La imagen de la camara que se ve en pantalla. El esqueleto la usa para girar igual.
+    weak var previewLayer: AVCaptureVideoPreviewLayer? // weak: no la guardamos para siempre
 
     override init() {
         super.init()

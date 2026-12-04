@@ -34,26 +34,21 @@ struct PreparationStatusView: View {
                     .multilineTextAlignment(.center)
             }
 
-            VStack(alignment: .leading, spacing: 14) {
-                statusRow(
+            VStack(alignment: .leading, spacing: 18) { // Las filas una debajo de otra, pegadas a la izquierda
+                statusRow( // Fila del modelo
                     title: "Modelo",
                     ready: snapshot.modelReady,
                     detail: modelDetail,
-                    showsProgress: snapshot.failureMessage == nil && !snapshot.modelReady && snapshot.progress == nil
+                    progress: modelProgress // La barra solo sale mientras carga
                 )
-                if let progress = snapshot.progress, !snapshot.modelReady, snapshot.failureMessage == nil {
-                    ProgressView(value: progress)
-                        .accessibilityLabel("Avance de carga del modelo")
-                        .accessibilityValue("\(Int(progress * 100)) por ciento")
-                }
-                statusRow(
+                statusRow( // Fila de la camara
                     title: "Cámara",
                     ready: snapshot.cameraReady,
                     detail: snapshot.cameraDetail,
-                    showsProgress: !snapshot.cameraReady && !snapshot.cameraBlocked
+                    progress: nil // La camara no tiene barra
                 )
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity) // El bloque queda en medio de la pantalla
 
             if let warning = snapshot.warning {
                 Text(warning)
@@ -102,23 +97,37 @@ struct PreparationStatusView: View {
         return "Cargando"
     }
 
-    private func statusRow(title: String, ready: Bool, detail: String, showsProgress: Bool) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: ready ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(ready ? .green : .secondary)
+    /// Cuanto lleva cargado el modelo (0 a 1). Es nil si no hay que mostrar barra.
+    private var modelProgress: Double? {
+        guard !snapshot.modelReady, snapshot.failureMessage == nil else { return nil } // Ya cargo o fallo: sin barra
+        return snapshot.progress // Si no, regresamos el avance
+    }
+
+    private func statusRow(title: String, ready: Bool, detail: String, progress: Double?) -> some View {
+        HStack(alignment: .top, spacing: 12) { // Checkbox a la izquierda, textos a la derecha
+            Image(systemName: ready ? "checkmark.circle.fill" : "circle") // Palomita si esta listo, circulo si no
+                .font(.title2) // Checkbox un poco mas grande
+                .foregroundStyle(ready ? .green : .secondary) // Verde si esta listo, gris si no
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+            VStack(alignment: .leading, spacing: 6) { // Titulo arriba, barra o texto abajo
+                Text(title) // Titulo: "Modelo" o "Camara"
                     .font(.headline)
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                if let progress { // Si hay avance, mostramos la barra
+                    HStack(spacing: 8) { // Barra y porcentaje juntos
+                        ProgressView(value: progress) // La barra de carga
+                            .frame(maxWidth: 200) // Que no sea muy ancha
+                        Text("\(Int(progress * 100))%") // Porcentaje, ej. 40%
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit() // Los numeros no brincan al cambiar
+                    }
+                } else { // Si no hay barra, mostramos el texto
+                    Text(detail) // Ej. "Listo para inferencia" o "Iniciando"
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
-            Spacer()
-            if showsProgress {
-                ProgressView()
-                    .accessibilityHidden(true)
-            }
+            .frame(width: 240, alignment: .leading) // Ancho fijo: asi las filas miden igual y no se mueven
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title). \(detail)")
