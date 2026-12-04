@@ -421,7 +421,7 @@ struct ContentView: View {
 
     private var resetBufferButton: some View {
         Button {
-            pipeline.reset()
+            pipeline.stopBufferRecording() // Detiene la captura y regresa a "Comenzar captura"
         } label: {
             Label("Reiniciar buffer", systemImage: "arrow.counterclockwise")
                 .font(.subheadline.weight(.semibold))
@@ -430,7 +430,7 @@ struct ContentView: View {
         }
         .buttonStyle(.borderedProminent)
         .tint(.green)
-        .accessibilityLabel("Reiniciar buffer y opciones de calificación")
+        .accessibilityLabel("Reiniciar buffer y detener captura") // Lo que lee VoiceOver
     }
 
     private var panelStatusText: String {

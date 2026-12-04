@@ -962,6 +962,7 @@ class LandmarkPipeline: ObservableObject {
 
             await MainActor.run {
                 guard let self else { return }
+                guard !Task.isCancelled else { return } // Si se detuvo la captura, ignoramos este resultado viejo
                 self.inferenceInFlight = false
                 self.debug.cosineMs = output.cosineMs
                 self.debug.dtwMs = output.dtwMs
@@ -976,6 +977,14 @@ class LandmarkPipeline: ObservableObject {
         guard activeModel != nil else { return }
         isBufferRecording = true
         reset()
+    }
+
+    /// Detiene la captura y regresa al boton "Comenzar captura".
+    func stopBufferRecording() {
+        isBufferRecording = false // Apagamos la captura: los cuadros nuevos se ignoran
+        inferenceTask?.cancel() // Si estaba calculando una prediccion, la cancelamos
+        inferenceInFlight = false // Ya no hay calculo en curso
+        reset() // Borramos el buffer y las predicciones
     }
 
     func reset() {
