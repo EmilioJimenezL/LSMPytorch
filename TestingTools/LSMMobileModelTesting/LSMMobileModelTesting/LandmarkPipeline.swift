@@ -935,6 +935,8 @@ class LandmarkPipeline: ObservableObject {
         predictions = []
         isDetecting = false
         debug.topConfidence = 0
+        frameBuffer = [] // Borramos los cuadros viejos: la siguiente prediccion empieza desde cero
+        debug.framesInBuffer = 0 // El contador del panel tambien regresa a 0
     }
 
     private func runFingerprintInference(startTime t0: Date) {
