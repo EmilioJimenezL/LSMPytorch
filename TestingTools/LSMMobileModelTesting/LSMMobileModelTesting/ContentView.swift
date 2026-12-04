@@ -95,7 +95,8 @@ struct ContentView: View {
         ZStack {
             CameraPreview(camera: camera,
                           isFrontCamera: camera.isFrontCamera,
-                          configurationToken: camera.configurationToken)
+                          configurationToken: camera.configurationToken,
+                          showsFullFrame: camera.supportsLensModes && camera.lensMode == .ultraWide) // 0.5x: se ve la imagen completa
                 .ignoresSafeArea()
 
             if showSkeleton {
@@ -233,7 +234,31 @@ struct ContentView: View {
             // Buffer ring
             BufferRing(progress: Double(pipeline.debug.framesInBuffer) / Double(N_FRAMES))
                 .frame(width: 36, height: 36)
+
+            // Modo de la camara (normal 1x / ultra gran angular 0.5x). Solo sale en iPads que lo tienen.
+            if camera.supportsLensModes {
+                lensModeButton // Va al final para quedar arriba a la derecha
+            }
         }
+    }
+
+    /// Boton para cambiar entre normal (1x) y ultra gran angular (0.5x) en la camara frontal del iPad.
+    private var lensModeButton: some View {
+        let isUltraWide = camera.lensMode == .ultraWide // true si ahora esta en 0.5x
+        return Button {
+            pipeline.reset() // Borramos el buffer para no mezclar cuadros de 1x y 0.5x
+            camera.toggleLensMode() // Cambia al otro modo
+        } label: {
+            // Solo flechitas, como la app de Camara: hacia afuera = esta en 1x (toca para abrir a 0.5x),
+            // hacia adentro = esta en 0.5x (toca para regresar a 1x)
+            Image(systemName: isUltraWide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36) // Mismo ancho y alto que los otros botones
+                .background(.ultraThinMaterial, in: Circle()) // Mismo fondo redondo que los otros botones
+        }
+        .accessibilityLabel("Modo de camara") // Lo que lee VoiceOver
+        .accessibilityValue(isUltraWide ? "Ultra gran angular" : "Normal") // El modo actual
+        .accessibilityHint("Cambia entre normal y ultra gran angular") // Que pasa al tocarlo
     }
 
     // MARK: - Debug panel
@@ -597,12 +622,19 @@ struct CameraPreview: UIViewRepresentable {
     let camera: CameraManager
     let isFrontCamera: Bool
     let configurationToken: Int
+    /// true = se ve toda la imagen (con barras negras si hace falta). false = llena la pantalla recortando.
+    var showsFullFrame: Bool = false
+
+    /// Como se acomoda la imagen en la pantalla.
+    private var gravity: AVLayerVideoGravity {
+        showsFullFrame ? .resizeAspect : .resizeAspectFill // resizeAspect no recorta; resizeAspectFill si recorta
+    }
 
     func makeUIView(context: Context) -> UIView {
         let view = PreviewContainerView() // Vista que sabe cuando giras el iPad
         view.backgroundColor = .black
         let layer = AVCaptureVideoPreviewLayer(session: camera.session)
-        layer.videoGravity = .resizeAspectFill
+        layer.videoGravity = gravity // Completa o recortada, segun el modo
         layer.frame = UIScreen.main.bounds
         view.layer.addSublayer(layer)
         context.coordinator.previewLayer = layer
@@ -619,6 +651,7 @@ struct CameraPreview: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         let front = isFrontCamera
+        context.coordinator.previewLayer?.videoGravity = gravity // Al cambiar de modo, cambia como se acomoda la imagen
         _ = configurationToken
         DispatchQueue.main.async {
             context.coordinator.previewLayer?.frame = uiView.bounds
