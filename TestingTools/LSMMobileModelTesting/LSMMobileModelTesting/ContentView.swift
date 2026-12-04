@@ -100,7 +100,8 @@ struct ContentView: View {
 
             if showSkeleton {
                 SkeletonOverlay(skeleton: pipeline.skeleton,
-                                mirrorX: camera.isFrontCamera)
+                                mirrorX: camera.isFrontCamera,
+                                previewLayer: camera.previewLayer) // Para girar el esqueleto igual que la camara
                     .ignoresSafeArea()
             }
 
@@ -450,6 +451,8 @@ struct SkeletonOverlay: View {
     /// Front-camera preview is mirrored; Vision coords are not. Flip X so the
     /// skeleton sits on the hands the user sees.
     var mirrorX: Bool = false
+    /// La imagen de la camara en pantalla. Si existe, el esqueleto gira igual que ella.
+    var previewLayer: AVCaptureVideoPreviewLayer? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -460,6 +463,13 @@ struct SkeletonOverlay: View {
                 // Vision coords: x=0 left, y=0 bottom, unmirrored (same as training).
                 func toScreen(_ p: CGPoint) -> CGPoint {
                     guard p != .zero else { return .zero }
+                    if let previewLayer, previewLayer.connection != nil { // Si ya hay camara en pantalla
+                        // Pasamos el punto al formato del sensor de la camara (la foto sin girar)
+                        let sensorPoint = CGPoint(x: 1.0 - p.y, y: 1.0 - p.x)
+                        // La camara nos dice donde queda ese punto en pantalla (ya girado y en espejo)
+                        return previewLayer.layerPointConverted(fromCaptureDevicePoint: sensorPoint)
+                    }
+                    // Si no hay camara todavia, usamos la forma de antes
                     let x = (mirrorX ? (1.0 - p.x) : p.x) * w
                     let y = (1.0 - p.y) * h
                     return CGPoint(x: x, y: y)
@@ -596,6 +606,7 @@ struct CameraPreview: UIViewRepresentable {
         layer.frame = UIScreen.main.bounds
         view.layer.addSublayer(layer)
         context.coordinator.previewLayer = layer
+        camera.previewLayer = layer // Se lo pasamos a la camara para que el esqueleto lo use
         context.coordinator.applyMirroring(isFrontCamera: isFrontCamera)
         let coordinator = context.coordinator // Lo guardamos para usarlo abajo
         view.onLayout = { [weak view] in // Esto corre cada vez que giras el iPad
