@@ -589,7 +589,7 @@ struct CameraPreview: UIViewRepresentable {
     let configurationToken: Int
 
     func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+        let view = PreviewContainerView() // Vista que sabe cuando giras el iPad
         view.backgroundColor = .black
         let layer = AVCaptureVideoPreviewLayer(session: camera.session)
         layer.videoGravity = .resizeAspectFill
@@ -597,6 +597,12 @@ struct CameraPreview: UIViewRepresentable {
         view.layer.addSublayer(layer)
         context.coordinator.previewLayer = layer
         context.coordinator.applyMirroring(isFrontCamera: isFrontCamera)
+        let coordinator = context.coordinator // Lo guardamos para usarlo abajo
+        view.onLayout = { [weak view] in // Esto corre cada vez que giras el iPad
+            guard let view else { return } // Si la vista ya no existe, no hacemos nada
+            coordinator.previewLayer?.frame = view.bounds // La camara ocupa toda la pantalla
+            coordinator.applyRotation(in: view) // Giramos la camara
+        }
         return view
     }
 
@@ -606,6 +612,7 @@ struct CameraPreview: UIViewRepresentable {
         DispatchQueue.main.async {
             context.coordinator.previewLayer?.frame = uiView.bounds
             context.coordinator.applyMirroring(isFrontCamera: front)
+            context.coordinator.applyRotation(in: uiView) // Giramos otra vez al cambiar de camara (frontal/trasera)
         }
     }
 
@@ -620,6 +627,34 @@ struct CameraPreview: UIViewRepresentable {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = isFrontCamera
         }
+
+        /// Gira la imagen de la camara para que se vea derecha.
+        func applyRotation(in view: UIView) {
+            guard let connection = previewLayer?.connection, // La camara que se ve en pantalla
+                  let orientation = view.window?.windowScene?.effectiveGeometry.interfaceOrientation // Como esta el iPad: vertical u horizontal
+            else { return } // Si todavia no esta lista, salimos
+            let isFront = connection.inputPorts.first?.sourceDevicePosition == .front // true si es la camara frontal
+            let angle: CGFloat // Cuantos grados vamos a girar
+            switch orientation { // Revisamos como esta el iPad
+            case .landscapeRight: angle = isFront ? 180 : 0 // Horizontal hacia un lado (frontal y trasera van al reves)
+            case .landscapeLeft: angle = isFront ? 0 : 180 // Horizontal hacia el otro lado (frontal y trasera van al reves)
+            case .portraitUpsideDown: angle = 270 // Vertical al reves
+            default: angle = 90 // Vertical normal
+            }
+            if connection.isVideoRotationAngleSupported(angle) { // Revisamos que se pueda girar
+                connection.videoRotationAngle = angle // Giramos la camara
+            }
+        }
+    }
+}
+
+/// Vista que avisa cuando giras el iPad.
+final class PreviewContainerView: UIView {
+    var onLayout: (() -> Void)? // Codigo que corre cuando giras el iPad
+
+    override func layoutSubviews() { // iOS llama esto cuando la vista cambia de medida
+        super.layoutSubviews() // Dejamos que iOS haga lo suyo
+        onLayout?() // Avisamos que el iPad giro
     }
 }
 
