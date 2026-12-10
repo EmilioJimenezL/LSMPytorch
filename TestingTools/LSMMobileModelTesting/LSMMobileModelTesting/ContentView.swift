@@ -95,12 +95,14 @@ struct ContentView: View {
         ZStack {
             CameraPreview(camera: camera,
                           isFrontCamera: camera.isFrontCamera,
-                          configurationToken: camera.configurationToken)
+                          configurationToken: camera.configurationToken,
+                          showsFullFrame: camera.supportsLensModes && camera.lensMode == .ultraWide) // 0.5x: se ve la imagen completa
                 .ignoresSafeArea()
 
             if showSkeleton {
                 SkeletonOverlay(skeleton: pipeline.skeleton,
-                                mirrorX: camera.isFrontCamera)
+                                mirrorX: camera.isFrontCamera,
+                                previewLayer: camera.previewLayer) // Para girar el esqueleto igual que la camara
                     .ignoresSafeArea()
             }
 
@@ -232,7 +234,31 @@ struct ContentView: View {
             // Buffer ring
             BufferRing(progress: Double(pipeline.debug.framesInBuffer) / Double(N_FRAMES))
                 .frame(width: 36, height: 36)
+
+            // Modo de la camara (normal 1x / ultra gran angular 0.5x). Solo sale en iPads que lo tienen.
+            if camera.supportsLensModes {
+                lensModeButton // Va al final para quedar arriba a la derecha
+            }
         }
+    }
+
+    /// Boton para cambiar entre normal (1x) y ultra gran angular (0.5x) en la camara frontal del iPad.
+    private var lensModeButton: some View {
+        let isUltraWide = camera.lensMode == .ultraWide // true si ahora esta en 0.5x
+        return Button {
+            pipeline.reset() // Borramos el buffer para no mezclar cuadros de 1x y 0.5x
+            camera.toggleLensMode() // Cambia al otro modo
+        } label: {
+            // Solo flechitas, como la app de Camara: hacia afuera = esta en 1x (toca para abrir a 0.5x),
+            // hacia adentro = esta en 0.5x (toca para regresar a 1x)
+            Image(systemName: isUltraWide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36) // Mismo ancho y alto que los otros botones
+                .background(.ultraThinMaterial, in: Circle()) // Mismo fondo redondo que los otros botones
+        }
+        .accessibilityLabel("Modo de camara") // Lo que lee VoiceOver
+        .accessibilityValue(isUltraWide ? "Ultra gran angular" : "Normal") // El modo actual
+        .accessibilityHint("Cambia entre normal y ultra gran angular") // Que pasa al tocarlo
     }
 
     // MARK: - Debug panel
@@ -420,7 +446,7 @@ struct ContentView: View {
 
     private var resetBufferButton: some View {
         Button {
-            pipeline.reset()
+            pipeline.stopBufferRecording() // Detiene la captura y regresa a "Comenzar captura"
         } label: {
             Label("Reiniciar buffer", systemImage: "arrow.counterclockwise")
                 .font(.subheadline.weight(.semibold))
@@ -429,7 +455,7 @@ struct ContentView: View {
         }
         .buttonStyle(.borderedProminent)
         .tint(.green)
-        .accessibilityLabel("Reiniciar buffer y opciones de calificación")
+        .accessibilityLabel("Reiniciar buffer y detener captura") // Lo que lee VoiceOver
     }
 
     private var panelStatusText: String {
@@ -450,6 +476,8 @@ struct SkeletonOverlay: View {
     /// Front-camera preview is mirrored; Vision coords are not. Flip X so the
     /// skeleton sits on the hands the user sees.
     var mirrorX: Bool = false
+    /// La imagen de la camara en pantalla. Si existe, el esqueleto gira igual que ella.
+    var previewLayer: AVCaptureVideoPreviewLayer? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -460,6 +488,13 @@ struct SkeletonOverlay: View {
                 // Vision coords: x=0 left, y=0 bottom, unmirrored (same as training).
                 func toScreen(_ p: CGPoint) -> CGPoint {
                     guard p != .zero else { return .zero }
+                    if let previewLayer, previewLayer.connection != nil { // Si ya hay camara en pantalla
+                        // Pasamos el punto al formato del sensor de la camara (la foto sin girar)
+                        let sensorPoint = CGPoint(x: 1.0 - p.y, y: 1.0 - p.x)
+                        // La camara nos dice donde queda ese punto en pantalla (ya girado y en espejo)
+                        return previewLayer.layerPointConverted(fromCaptureDevicePoint: sensorPoint)
+                    }
+                    // Si no hay camara todavia, usamos la forma de antes
                     let x = (mirrorX ? (1.0 - p.x) : p.x) * w
                     let y = (1.0 - p.y) * h
                     return CGPoint(x: x, y: y)
@@ -587,25 +622,41 @@ struct CameraPreview: UIViewRepresentable {
     let camera: CameraManager
     let isFrontCamera: Bool
     let configurationToken: Int
+    /// true = se ve toda la imagen (con barras negras si hace falta). false = llena la pantalla recortando.
+    var showsFullFrame: Bool = false
+
+    /// Como se acomoda la imagen en la pantalla.
+    private var gravity: AVLayerVideoGravity {
+        showsFullFrame ? .resizeAspect : .resizeAspectFill // resizeAspect no recorta; resizeAspectFill si recorta
+    }
 
     func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+        let view = PreviewContainerView() // Vista que sabe cuando giras el iPad
         view.backgroundColor = .black
         let layer = AVCaptureVideoPreviewLayer(session: camera.session)
-        layer.videoGravity = .resizeAspectFill
+        layer.videoGravity = gravity // Completa o recortada, segun el modo
         layer.frame = UIScreen.main.bounds
         view.layer.addSublayer(layer)
         context.coordinator.previewLayer = layer
+        camera.previewLayer = layer // Se lo pasamos a la camara para que el esqueleto lo use
         context.coordinator.applyMirroring(isFrontCamera: isFrontCamera)
+        let coordinator = context.coordinator // Lo guardamos para usarlo abajo
+        view.onLayout = { [weak view] in // Esto corre cada vez que giras el iPad
+            guard let view else { return } // Si la vista ya no existe, no hacemos nada
+            coordinator.previewLayer?.frame = view.bounds // La camara ocupa toda la pantalla
+            coordinator.applyRotation(in: view) // Giramos la camara
+        }
         return view
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
         let front = isFrontCamera
+        context.coordinator.previewLayer?.videoGravity = gravity // Al cambiar de modo, cambia como se acomoda la imagen
         _ = configurationToken
         DispatchQueue.main.async {
             context.coordinator.previewLayer?.frame = uiView.bounds
             context.coordinator.applyMirroring(isFrontCamera: front)
+            context.coordinator.applyRotation(in: uiView) // Giramos otra vez al cambiar de camara (frontal/trasera)
         }
     }
 
@@ -620,6 +671,34 @@ struct CameraPreview: UIViewRepresentable {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = isFrontCamera
         }
+
+        /// Gira la imagen de la camara para que se vea derecha.
+        func applyRotation(in view: UIView) {
+            guard let connection = previewLayer?.connection, // La camara que se ve en pantalla
+                  let orientation = view.window?.windowScene?.effectiveGeometry.interfaceOrientation // Como esta el iPad: vertical u horizontal
+            else { return } // Si todavia no esta lista, salimos
+            let isFront = connection.inputPorts.first?.sourceDevicePosition == .front // true si es la camara frontal
+            let angle: CGFloat // Cuantos grados vamos a girar
+            switch orientation { // Revisamos como esta el iPad
+            case .landscapeRight: angle = isFront ? 180 : 0 // Horizontal hacia un lado (frontal y trasera van al reves)
+            case .landscapeLeft: angle = isFront ? 0 : 180 // Horizontal hacia el otro lado (frontal y trasera van al reves)
+            case .portraitUpsideDown: angle = 270 // Vertical al reves
+            default: angle = 90 // Vertical normal
+            }
+            if connection.isVideoRotationAngleSupported(angle) { // Revisamos que se pueda girar
+                connection.videoRotationAngle = angle // Giramos la camara
+            }
+        }
+    }
+}
+
+/// Vista que avisa cuando giras el iPad.
+final class PreviewContainerView: UIView {
+    var onLayout: (() -> Void)? // Codigo que corre cuando giras el iPad
+
+    override func layoutSubviews() { // iOS llama esto cuando la vista cambia de medida
+        super.layoutSubviews() // Dejamos que iOS haga lo suyo
+        onLayout?() // Avisamos que el iPad giro
     }
 }
 
