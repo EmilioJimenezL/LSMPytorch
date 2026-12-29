@@ -600,8 +600,10 @@ class LandmarkPipeline: ObservableObject {
         loadTask = Task { @MainActor in
             let outcome = await fetchModelState(descriptor: descriptor) { [weak self] progress in
                 Task { @MainActor in
-                    guard let self, !Task.isCancelled else { return }
-                    self.modelLoadPhase = .loading(modelName: descriptor.name, progress: progress)
+                    guard let self, // Si ya no existe el pipeline, salimos
+                          case .loading(let name, _) = self.modelLoadPhase, // Solo si seguimos cargando
+                          name == descriptor.name else { return } // Y si es el mismo modelo
+                    self.modelLoadPhase = .loading(modelName: descriptor.name, progress: progress) // Actualizamos el avance de la barra
                 }
             }
 
@@ -960,6 +962,7 @@ class LandmarkPipeline: ObservableObject {
 
             await MainActor.run {
                 guard let self else { return }
+                guard !Task.isCancelled else { return } // Si se detuvo la captura, ignoramos este resultado viejo
                 self.inferenceInFlight = false
                 self.debug.cosineMs = output.cosineMs
                 self.debug.dtwMs = output.dtwMs
@@ -974,6 +977,14 @@ class LandmarkPipeline: ObservableObject {
         guard activeModel != nil else { return }
         isBufferRecording = true
         reset()
+    }
+
+    /// Detiene la captura y regresa al boton "Comenzar captura".
+    func stopBufferRecording() {
+        isBufferRecording = false // Apagamos la captura: los cuadros nuevos se ignoran
+        inferenceTask?.cancel() // Si estaba calculando una prediccion, la cancelamos
+        inferenceInFlight = false // Ya no hay calculo en curso
+        reset() // Borramos el buffer y las predicciones
     }
 
     func reset() {

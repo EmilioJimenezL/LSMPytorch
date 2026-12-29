@@ -193,6 +193,7 @@ struct ModelBrowserView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle()) // Toda la fila se puede tocar, no solo el texto
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(model.family.title). \(model.signSet.title). \(model.description)")
